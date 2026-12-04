@@ -640,6 +640,7 @@ function frame(now: number): void {
   const dt = Math.min(0.25, (now - last) / 1000);
   last = now;
   if (dt > 0) fps += (1 / dt - fps) * 0.05;
+  if (view.needsResize()) resize();
   const slow = now < slowUntil;
   updateAimPause(now);
   const aiming = aimPauseActive(now);
@@ -867,6 +868,9 @@ document.addEventListener('visibilitychange', () => {
   acc = 0;
 });
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
+window.addEventListener('pageshow', resize);
+window.visualViewport?.addEventListener('resize', resize);
 
 // ——— PWA : hors ligne et installation ———
 

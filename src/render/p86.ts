@@ -160,7 +160,25 @@ export class P86View {
    * Recalcule la grille logique, la caméra et le fond pour la taille actuelle de l'écran.
    * `topCss` / `bottomCss` : hauteur à laisser libre en haut et en bas (px CSS).
    */
+  /** Taille CSS et densité vues au dernier `resize`, pour détecter un changement sans événement. */
+  private seen = '';
+
+  private sizeKey(): string {
+    return `${this.canvas.clientWidth}x${this.canvas.clientHeight}@${window.devicePixelRatio || 1}`;
+  }
+
+  /**
+   * La taille affichée du canvas a-t-elle changé depuis le dernier `resize` ? Sur iPhone
+   * (Safari, navigateurs intégrés, appli installée), la taille lue au chargement peut être
+   * fausse puis se corriger sans qu'aucun événement `resize` ne parte : l'image restait alors
+   * écrasée. On le vérifie donc à chaque image.
+   */
+  needsResize(): boolean {
+    return this.sizeKey() !== this.seen;
+  }
+
   resize(topCss = 0, bottomCss = 0): void {
+    this.seen = this.sizeKey();
     this.dpr = window.devicePixelRatio || 1;
     const w = Math.max(1, Math.round(this.canvas.clientWidth * this.dpr));
     const h = Math.max(1, Math.round(this.canvas.clientHeight * this.dpr));
