@@ -98,6 +98,10 @@ export interface Scene {
   debug: boolean;
   /** Aperçu du coup pendant le geste (debug). */
   preview: { origin: Vec3; vel: Vec3 } | null;
+  /** Coup en cours de tracé pendant la pause de visée : trajectoire et point de chute. */
+  aim: { origin: Vec3; vel: Vec3; ink: Ink } | null;
+  /** Pause de visée ouverte : le terrain s'encadre pour le signaler. */
+  aimPause: boolean;
   trail: readonly Vec3[];
   /** Ralenti « Rebote » : balle et cadre en surbrillance. */
   glow: boolean;
@@ -215,6 +219,23 @@ export class P86View {
   /** Pixels logiques par mètre à la profondeur y. */
   private ppm(y: number): number {
     return this.k / (y + this.camD);
+  }
+
+  /**
+   * Direction d'un geste, lue comme on la voit : on part du joueur à l'écran, on avance dans le
+   * sens du doigt, et on regarde où ce point tombe sur le sol du terrain. Renvoie l'angle de visée
+   * (rad, 0 = droit devant, positif = vers la droite). Un geste qui pointe vers un endroit du
+   * court envoie donc la balle vers cet endroit, perspective comprise.
+   */
+  aimAngle(from: { x: number; y: number }, dxCss: number, dyCss: number): number {
+    const n = Math.hypot(dxCss, dyCss);
+    if (n < 1e-6) return 0;
+    const step = 24; // px logiques : assez court pour rester sur le sol, assez long pour être précis
+    const lx = this.px(from.x, from.y) + (dxCss / n) * step;
+    const ly = this.py(from.y, 0) + (dyCss / n) * step;
+    const depth = (this.k * this.camH) / Math.max(1, ly - this.oy) - this.camD;
+    const x = this.court.width / 2 + ((lx - this.cx) * (depth + this.camD)) / this.k;
+    return Math.atan2(x - from.x, Math.max(0.05, depth - from.y));
   }
 
   /** Abscisse terrain (m) sous une abscisse écran (px CSS), à la profondeur `y`. */
@@ -460,6 +481,12 @@ export class P86View {
       if (s.preview) this.dotted('O', predict(createBall(s.preview.origin, s.preview.vel), s.tuning.physics, court, dtPhys, 4, 3).points, null, 1);
       for (const p of s.players) if (p.target) this.frame('G', this.px(p.target.x, p.target.y) - 2, this.py(p.target.y, p.target.z) - 2, 5, 5);
     }
+    if (s.aim) {
+      const pred = predict(createBall(s.aim.origin, s.aim.vel), s.tuning.physics, court, dtPhys, 3, 2);
+      const first = pred.contacts[0];
+      this.dotted(s.aim.ink, pred.points, first ? first.pos.y : null, 1);
+      if (first) this.groundRing(s.aim.ink, first.pos.x, first.pos.y, 0.45);
+    }
     if (s.landing && Math.floor(s.tick / 8) % 2 === 0) {
       this.groundRing('Y', s.landing.x, s.landing.y, 0.5);
       this.rect('Y', this.px(s.landing.x, s.landing.y), this.py(s.landing.y, 0), 1, 1);
@@ -482,6 +509,7 @@ export class P86View {
     this.drawNearGlass();
 
     this.drawFx();
+    if (s.aimPause) this.frame('C', 0, this.top + HUD_H - 2, this.lw, this.lh - this.top - HUD_H - BOTTOM_H - this.bottomInset + 2);
     if (s.glow && Math.floor(s.tick / 4) % 2 === 0) this.frame('Y', 0, this.top + HUD_H - 2, this.lw, this.lh - this.top - HUD_H - BOTTOM_H - this.bottomInset + 2);
     for (const t of s.sticks) this.drawStick(t, s.stickRadius);
     if (s.hud) this.drawHud(s.hud);

@@ -612,6 +612,25 @@ function hitQuality(ball: BallState, p: MatchPlayer, t: Tuning, idealZ: number):
   return clamp(1 - 0.6 * clamp(dxy, 0, 1) - 0.4 * clamp(dz, 0, 1), 0, 1);
 }
 
+/**
+ * Coup que donnerait ce geste s'il était joué maintenant, sans l'aléa du timing : sert au trait
+ * de visée affiché pendant la pause. Mêmes règles que la vraie frappe (smash sur balle basse,
+ * lob de sécurité en sortie de vitre, garde-fou de retombée).
+ */
+export function previewHumanShot(m: Match, p: MatchPlayer, intent: ShotIntent, t: Tuning, court: CourtGeometry): { kind: ShotKind; origin: Vec3; vel: Vec3 } | null {
+  const ball = m.ball;
+  if (!ball) return null;
+  const lowSmash = intent.kind === 'smash' && ball.pos.z < t.play.smashMinZ;
+  let kind: ShotKind = lowSmash ? 'drive' : intent.kind;
+  let actual: ShotIntent = { ...intent, kind, power: lowSmash ? Math.max(intent.power, 0.75) : intent.power };
+  if (p.manual && m.glassSinceHit > 0 && AIDS[m.aiLevel].glassSafeLob && (kind === 'drive' || kind === 'lob')) {
+    kind = 'lob';
+    actual = { ...intent, kind, power: 0.45 };
+  }
+  const vel = landInCourt(kind, ball.pos, shotVelocity(actual, ball.pos, t.shot, t.physics, court, 1), 1, t.physics, court);
+  return { kind, origin: { ...ball.pos }, vel };
+}
+
 function hitHuman(m: Match, p: MatchPlayer, intent: ShotIntent, t: Tuning, court: CourtGeometry, out: MatchEvent[]): void {
   const ball = m.ball!;
   // Un smash se juge à sa hauteur de frappe à lui (au-dessus de la tête), pas à hauteur de hanche.

@@ -179,7 +179,7 @@ export const DEFAULT_SHOT: ShotParams = {
   smashKickMax: 1.12,
   longSwipe: 0.2,
   hookCurvature: 0.12,
-  maxAimDeg: 50,
+  maxAimDeg: 60,
   aimGain: 1.3,
   contactHeight: 1.0,
   playerDepth: 1.5,
@@ -218,8 +218,17 @@ export interface PlayParams {
    * (monter au filet, reculer) reste toujours ta décision.
    */
   assist: number;
-  /** Mode Duo : vitesse de tes joueurs au stick (m/s, temps physique). */
+  /** Vitesse de tes joueurs au stick (m/s, temps physique). */
   duoMoveSpeed: number;
+  /**
+   * Pause de visée : quand la balle arrive à portée d'un de tes joueurs, le temps ralentit
+   * (`aimPauseSpeed`, 1 = vitesse normale) pendant au plus `aimPauseMs` millisecondes réelles,
+   * une fois par balle. C'est le moment pour tracer ton coup du doigt.
+   */
+  aimPauseMs: number;
+  aimPauseSpeed: number;
+  /** Puissance minimale d'un coup tracé posément pendant la pause (un geste lent ne doit pas donner une balle molle). */
+  aimedMinPower: number;
 }
 
 export const DEFAULT_PLAY: PlayParams = {
@@ -229,7 +238,7 @@ export const DEFAULT_PLAY: PlayParams = {
   idealContactZ: 1.0,
   moveSpeed: 4.5,
   swipeBufferMs: 220,
-  maxTimingAimErrorDeg: 14,
+  maxTimingAimErrorDeg: 5,
   maxTimingPowerError: 0.25,
   volleyPenalty: 0.8,
   overheadZ: 2.7,
@@ -238,7 +247,10 @@ export const DEFAULT_PLAY: PlayParams = {
   smashIdealZ: 2.3,
   kickMaxNetDistance: 4.5,
   assist: 0.7,
-  duoMoveSpeed: 6.5,
+  duoMoveSpeed: 9,
+  aimPauseMs: 650,
+  aimPauseSpeed: 0.2,
+  aimedMinPower: 0.45,
 };
 
 export type AiLevel = 'facile' | 'moyen' | 'fort';

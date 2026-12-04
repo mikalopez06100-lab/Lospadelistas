@@ -6,7 +6,7 @@ import { COURT, DEMO_SEED, FIXED_DT, STYLE, createDefaultTuning, type AiLevel } 
 import { clamp, type Vec3 } from './core/math/vec3';
 import { predict } from './core/physics/predict';
 import type { ContactEvent } from './core/physics/step';
-import { createMatch, HUMAN_ID, humanServeShot, isHittable, tickMatch, type ControlMode, type Match, type MatchEvent, type MatchInput } from './core/play/match';
+import { createMatch, HUMAN_ID, humanServeShot, isHittable, previewHumanShot, tickMatch, type ControlMode, type Match, type MatchEvent, type MatchInput } from './core/play/match';
 import type { Recording } from './core/play/replay';
 import { REASON_FR } from './core/rules/rally';
 import { isDeuce, pointLabels } from './core/rules/score';
@@ -169,28 +169,83 @@ function releaseServe(swipe: Swipe): void {
 
 const STICK_RADIUS = 36;
 
+/**
+ * Pause de visée : quand la balle arrive à portée d'un de tes joueurs, le temps ralentit un
+ * court instant (une fois par balle). Pendant ce temps, le doigt ne déplace plus le joueur : il
+ * trace le coup, et le trait pointillé montre où la balle ira.
+ */
+const aimPause = { playerId: -1, until: 0, shots: -1 };
+/** Coup en cours de tracé (doigt posé pendant la pause). */
+let aimDraft: { playerId: number; intent: ShotIntent } | null = null;
+
+function aimPauseActive(now = performance.now()): boolean {
+  return screen === 'match' && now < aimPause.until && game.phase === 'rally' && game.shots === aimPause.shots;
+}
+
+function updateAimPause(now: number): void {
+  if (screen !== 'match' || DEMO || game.phase !== 'rally' || tuning.play.aimPauseMs <= 0) return;
+  if (aimPause.shots === game.shots) return; // déjà accordée pour cette balle
+  const p = game.players.find((pl) => pl.isHuman && isHittable(game, pl, tuning, court));
+  if (!p) return;
+  aimPause.playerId = p.id;
+  aimPause.shots = game.shots;
+  aimPause.until = now + tuning.play.aimPauseMs;
+}
+
+/** Geste → intention de coup pour ce joueur ; la direction est lue à l'écran, perspective comprise. */
+function flickIntent(playerId: number, swipe: Swipe, aimed: boolean): ShotIntent | null {
+  const base = analyzeFlick(swipe, tuning.shot);
+  if (!base) return null;
+  const pts = swipe.points;
+  const dx = pts[pts.length - 1].x - pts[0].x;
+  const dy = pts[pts.length - 1].y - pts[0].y;
+  const maxAim = (tuning.shot.maxAimDeg * Math.PI) / 180;
+  // Vers le bas (amortie, smash) : seule la composante gauche / droite du geste vise.
+  const from = game.players[playerId].pos;
+  // Garde-fou : la balle doit passer le filet entre les deux vitres latérales, pas dans la nôtre.
+  const toNet = Math.max(0.5, court.netY - from.y);
+  const lo = Math.max(-maxAim, Math.atan2(0.4 - from.x, toNet));
+  const hi = Math.min(maxAim, Math.atan2(court.width - 0.4 - from.x, toNet));
+  const aim = clamp(view.aimAngle(from, dx, -Math.abs(dy)), lo, hi);
+  // Un coup tracé posément pendant la pause ne doit pas partir mollement.
+  const power = aimed ? Math.max(base.power, tuning.play.aimedMinPower) : base.power;
+  return { ...base, aim, power };
+}
+
 // Mode Duo : un pouce par joueur, sur tout l'écran.
 const duo = attachDuo(canvas, {
   enabled: isDuoPlaying,
   flickMaxMs: 400,
   stickDelayMs: 50,
   radiusPx: STICK_RADIUS,
-  onMove: (_playerId, swipe) => {
-    if (isDuoPlaying() && humanServing()) serveDrag = serveIntentFromDrag(swipe, tuning.shot);
+  aiming: (side) => aimPauseActive() && humanOnSide(side) === aimPause.playerId,
+  onMove: (side, swipe) => {
+    if (!isDuoPlaying()) return;
+    if (humanServing()) {
+      serveDrag = serveIntentFromDrag(swipe, tuning.shot);
+      return;
+    }
+    const playerId = humanOnSide(side);
+    if (aimPauseActive() && playerId === aimPause.playerId) {
+      const intent = flickIntent(playerId, swipe, true);
+      aimDraft = intent ? { playerId, intent } : null;
+    }
   },
   onStick: (side, stick) => {
     if (isDuoPlaying()) pushInput({ tick: game.tick, playerId: humanOnSide(side), stick });
   },
-  onRelease: (side, swipe, quick) => {
+  onRelease: (side, swipe, quick, aimed) => {
     const playerId = humanOnSide(side);
+    aimDraft = null;
     if (!isDuoPlaying()) return;
     // Au service : un trait vers le haut, n'importe où sur l'écran, sans limite de durée.
     if (humanServing()) {
       releaseServe(swipe);
       return;
     }
-    if (!quick) return;
-    const intent = analyzeFlick(swipe, tuning.shot);
+    // Un coup part si le geste est bref, ou s'il a été tracé pendant la pause de visée.
+    if (!quick && !aimed) return;
+    const intent = flickIntent(playerId, swipe, aimed);
     if (intent) pushInput({ tick: game.tick, playerId, intent });
   },
 });
@@ -586,10 +641,14 @@ function frame(now: number): void {
   last = now;
   if (dt > 0) fps += (1 / dt - fps) * 0.05;
   const slow = now < slowUntil;
-  // Le ralenti et l'arrêt sur image étirent le temps réel, pas la simulation : les ticks restent
-  // identiques, le rejeu aussi.
+  updateAimPause(now);
+  const aiming = aimPauseActive(now);
+  if (!aiming) aimDraft = null;
+  // Le ralenti, la pause de visée et l'arrêt sur image étirent le temps réel, pas la simulation :
+  // les ticks restent identiques, le rejeu aussi.
   const playing = screen === 'match' || screen === 'sandbox';
-  if (playing && now >= freezeUntil) acc += dt * (slow ? SLOW_FACTOR : 1);
+  const timeFactor = Math.min(slow ? SLOW_FACTOR : 1, aiming ? tuning.play.aimPauseSpeed : 1);
+  if (playing && now >= freezeUntil) acc += dt * timeFactor;
   while (acc >= FIXED_DT) {
     if (screen === 'sandbox') {
       contacts.length = 0;
@@ -700,6 +759,15 @@ function hud(): Hud {
   };
 }
 
+const AIM_INK: Record<string, Ink> = { drive: 'W', lob: 'C', smash: 'Y', drop: 'P' };
+
+/** Trajectoire du coup en cours de tracé, telle qu'elle partirait maintenant. */
+function aimShot(): Scene['aim'] {
+  if (!aimDraft || screen !== 'match') return null;
+  const shot = previewHumanShot(game, game.players[aimDraft.playerId], aimDraft.intent, tuning, court);
+  return shot ? { origin: shot.origin, vel: shot.vel, ink: AIM_INK[shot.kind] ?? 'W' } : null;
+}
+
 function scene(alpha: number, slow: boolean, now: number): Scene {
   const inMatch = screen === 'match' || screen === 'home';
   if (landingDirty && screen === 'match') updateLanding();
@@ -719,6 +787,8 @@ function scene(alpha: number, slow: boolean, now: number): Scene {
     return {
       ...common,
       glow: false,
+      aim: null,
+      aimPause: false,
       ball: sandbox.ball,
       prevPos: sandbox.prevPos,
       tick: sandbox.tick,
@@ -762,6 +832,8 @@ function scene(alpha: number, slow: boolean, now: number): Scene {
   return {
     ...common,
     glow: slow,
+    aim: aimShot(),
+    aimPause: aimPauseActive(now),
     ball: game.ball,
     prevPos: game.prevPos,
     tick: game.tick,
@@ -909,6 +981,7 @@ if (DEMO && !CAPTURE) startDemo();
   recording: () => recording,
   game: () => game,
   screen: () => screen,
+  aimPause: () => (aimPauseActive() ? aimPause.playerId : -1),
   slowMo: () => {
     slowUntil = performance.now() + SLOW_MS;
     sfx.rebote();

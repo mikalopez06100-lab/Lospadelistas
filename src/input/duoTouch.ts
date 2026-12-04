@@ -10,6 +10,11 @@ import type { Swipe, SwipeSample } from '../core/shot/swipeToShot';
 export interface DuoOptions {
   /** Le jeu accepte-t-il les gestes en ce moment ? */
   enabled: () => boolean;
+  /**
+   * Ce côté de l'écran est-il en train de viser (pause de visée ouverte pour son joueur) ?
+   * Si oui, le doigt trace un coup : il ne déplace pas le joueur, et le geste peut prendre son temps.
+   */
+  aiming: (playerId: number) => boolean;
   /** Au-delà de cette durée (ms), le geste est un déplacement, plus une frappe. */
   flickMaxMs: number;
   /**
@@ -22,8 +27,8 @@ export interface DuoOptions {
   onStick: (playerId: number, stick: Vec2 | null) => void;
   /** Doigt en mouvement : le geste tel qu'il est pour l'instant (sert au trait de visée du service). */
   onMove?: (playerId: number, swipe: Swipe) => void;
-  /** Doigt relevé. `quick` = geste assez bref pour être une frappe. */
-  onRelease: (playerId: number, swipe: Swipe, quick: boolean) => void;
+  /** Doigt relevé. `quick` = geste assez bref pour être une frappe ; `aimed` = tracé pendant une pause de visée. */
+  onRelease: (playerId: number, swipe: Swipe, quick: boolean, aimed: boolean) => void;
 }
 
 export interface DuoTouch {
@@ -42,6 +47,8 @@ interface Tracked extends DuoTouch {
   /** Dernier mouvement du doigt et sa vitesse lissée (px/s), pour savoir s'il s'est stabilisé. */
   lastMoveT: number;
   speed: number;
+  /** Le geste a été (au moins en partie) tracé pendant une pause de visée. */
+  aimed: boolean;
 }
 
 /** Sous cette vitesse (px/s), le pouce est considéré comme posé : c'est un déplacement, pas une frappe. */
@@ -61,7 +68,26 @@ export function attachDuo(el: HTMLElement, o: DuoOptions): { touches: () => read
   };
 
   const updateStick = (t: Tracked, now: number) => {
+    // Pendant la pause de visée, le doigt trace le coup : pas de déplacement.
+    if (o.aiming(t.playerId)) {
+      if (t.stickActive) {
+        // Le pouce pilotait le joueur : il devient un geste de visée qui repart de là où il est,
+        // sans avoir à lever le doigt (je cours, la pause s'ouvre, je trace mon coup).
+        t.stickActive = false;
+        if (t.lastKey !== '') {
+          t.lastKey = '';
+          o.onStick(t.playerId, null);
+        }
+        t.x0 = t.x;
+        t.y0 = t.y;
+        t.t0 = now;
+        t.points = [{ x: t.x, y: t.y, t: now }];
+      }
+      t.aimed = true;
+      return;
+    }
     if (!t.stickActive) {
+      if (t.aimed) return;
       const held = now - t.t0;
       const settled = now - t.lastMoveT > 60 || t.speed < SETTLED_SPEED;
       if (held < o.flickMaxMs && (held < o.stickDelayMs || !settled)) return;
@@ -90,7 +116,7 @@ export function attachDuo(el: HTMLElement, o: DuoOptions): { touches: () => read
     // Un seul doigt par moitié d'écran : moitié gauche = joueur de gauche (1), droite = joueur de droite (0).
     const playerId = s.x < el.clientWidth / 2 ? 1 : 0;
     for (const t of tracked.values()) if (t.playerId === playerId) return;
-    tracked.set(e.pointerId, { playerId, x0: s.x, y0: s.y, x: s.x, y: s.y, stickActive: false, t0: s.t, points: [s], lastKey: '', lastMoveT: s.t, speed: 0 });
+    tracked.set(e.pointerId, { playerId, x0: s.x, y0: s.y, x: s.x, y: s.y, stickActive: false, t0: s.t, points: [s], lastKey: '', lastMoveT: s.t, speed: 0, aimed: o.aiming(playerId) });
     sync();
     el.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -121,7 +147,7 @@ export function attachDuo(el: HTMLElement, o: DuoOptions): { touches: () => read
     const s = local(e);
     t.points.push(s);
     if (t.lastKey !== '') o.onStick(t.playerId, null);
-    if (!cancelled) o.onRelease(t.playerId, { points: t.points, viewportHeight: el.clientHeight }, s.t - t.t0 <= o.flickMaxMs);
+    if (!cancelled) o.onRelease(t.playerId, { points: t.points, viewportHeight: el.clientHeight }, s.t - t.t0 <= o.flickMaxMs, t.aimed);
   };
   el.addEventListener('pointerup', (e) => end(e, false));
   el.addEventListener('pointercancel', (e) => end(e, true));

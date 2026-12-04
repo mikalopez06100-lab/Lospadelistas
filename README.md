@@ -108,6 +108,13 @@ Tout l'habillage vient du kit de l'auteur ; la simulation n'en dépend pas.
 - **Coup de pouce** (geste de moins de 0,4 s) : le joueur frappe. Tant que le pouce file, le
   joueur ne bouge pas : il ne se déplace que quand le pouce se pose. Une seule règle à retenir :
   **vers le haut = j'envoie, vers le bas = je rabats ; court = doux, long = fort.**
+- **Pause de visée** : dès que la balle arrive à portée d'un de tes joueurs, le temps ralentit
+  un court instant (cadre cyan autour du terrain, une fois par balle). Pendant cette pause le
+  pouce ne déplace plus le joueur, il trace le coup : un trait pointillé montre en direct où la
+  balle ira, et le coup part quand tu lèves le doigt, même si le geste a été lent. Si tu tenais
+  le stick, pas besoin de lever le doigt : le geste de visée repart de là où est ton pouce.
+- **Direction** : la balle part là où pointe ton doigt à l'écran, perspective comprise. Un
+  garde-fou l'empêche seulement de finir dans ta propre vitre latérale avant le filet.
 
   | Geste | Coup |
   |---|---|
@@ -224,7 +231,9 @@ Deux façons de faire :
 | `play.moveSpeed` / `play.reach` | Vitesse du placement automatique et portée de frappe : c'est ce qui rend un coup adverse imprenable ou non. |
 | `play.maxTimingAimErrorDeg` / `maxTimingPowerError` | Pénalité d'un mauvais timing. |
 | `AI_LEVELS` | Les trois niveaux d'IA (non réglables dans le panneau ⚙). |
-| `play.duoMoveSpeed` | Mode Duo : vitesse de tes joueurs au stick. |
+| `play.duoMoveSpeed` | Vitesse de tes joueurs au stick (9 m/s par défaut). |
+| `play.aimPauseMs`, `play.aimPauseSpeed` | Pause de visée : durée réelle maximale (ms, 0 = désactivée) et vitesse du temps pendant la pause. |
+| `play.aimedMinPower` | Puissance minimale d'un coup tracé lentement pendant la pause. |
 | `play.assist`, `play.overheadZ`, `play.smashMinZ` | Mode Duo : aide latérale, hauteur max jouable au-dessus de la tête, hauteur min pour smasher. |
 | `shot.smash*` | Vitesses du smash, angle plongeant, marge au filet, et rebond : `smashFlat` (ordinaire), `smashKickMin` / `smashKickMax` (parfait : c'est ce qui règle la rareté des par 3 et par 4). |
 | `shot.longSwipe` | Mode Duo : longueur à partir de laquelle un geste est « long ». |
